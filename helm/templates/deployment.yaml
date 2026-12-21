@@ -57,6 +57,10 @@ spec:
               secretKeyRef:
                 key: {{ .Values.secret.tokenKey }}
                 name: {{ .Values.secret.name }}
+          {{- with .Values.metrics.host }}
+          - name: METRICS_HOST
+            value: {{ . | quote }}
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
