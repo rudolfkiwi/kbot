@@ -3,10 +3,15 @@ services:
 
   # Kbot
   kbot:
-    image: denvasyliev/kbot:v1.0.0-otel
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: kbot:otel
     environment:
       - METRICS_HOST=collector:4317
       - TELE_TOKEN=${TELE_TOKEN}
+    depends_on:
+      - collector
 
   # OTEL contrib collector for Laki
   collector:

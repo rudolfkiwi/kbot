@@ -4,6 +4,7 @@ Copyright © 2026 NAME HERE <EMAIL ADDRESS>
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -30,7 +31,7 @@ Cobra is a CLI library for Go that empowers applications.
 This application is a tool to generate the needed files
 to quickly create a Cobra application.`,
 	Run: func(cmd *cobra.Command, args []string) {
-		fmt.Printf("kbot %s started", appVersion)
+		fmt.Printf("kbot %s started\n", appVersion)
 
 		kbot, err := telebot.NewBot(telebot.Settings{
 			URL:    "",
@@ -43,13 +44,49 @@ to quickly create a Cobra application.`,
 			return
 		}
 
+		// Initialize OpenTelemetry metrics
+		ctx := cmd.Context()
+
+		mp, helloRequests, err := initMetrics(ctx)
+
+		if err != nil {
+			log.Printf("Metrics initialization failed: %v", err)
+		}
+
+		if mp != nil {
+			defer func() {
+				shutdownCtx, cancel := context.WithTimeout(
+					context.Background(),
+					5*time.Second,
+				)
+				defer cancel()
+
+				if err := mp.Shutdown(shutdownCtx); err != nil {
+					log.Printf("Metrics shutdown failed: %v", err)
+				}
+			}()
+		}
+
+		// Telegram message handler
 		kbot.Handle(telebot.OnText, func(m telebot.Context) error {
-			log.Print(m.Message().Payload, m.Text())
 			payload := m.Message().Payload
+
+			if payload == "" {
+				payload = m.Text()
+			}
+
 			switch payload {
 			case "hello":
-				err = m.Send(fmt.Sprintf("Hello I'm Kbot %s!", appVersion))
+				log.Print("Hello command received")
+
+				// Increment the OpenTelemetry counter
+				if helloRequests != nil {
+					helloRequests.Add(ctx, 1)
+				}
+
+				return m.Send(fmt.Sprintf("Hello I'm Kbot %s!", appVersion))
 			}
+
 			return nil
 		})
 
