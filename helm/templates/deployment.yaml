@@ -61,6 +61,10 @@ spec:
           - name: METRICS_HOST
             value: {{ . | quote }}
           {{- end }}
+          {{- if .Values.traces.host }}
+          - name: TRACES_HOST
+            value: {{ .Values.traces.host | quote }}
+          {{- end }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
