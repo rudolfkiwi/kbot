@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	telebot "gopkg.in/telebot.v3"
 )
 
@@ -48,7 +51,6 @@ to quickly create a Cobra application.`,
 		ctx := cmd.Context()
 
 		mp, helloRequests, err := initMetrics(ctx)
-
 		if err != nil {
 			log.Printf("Metrics initialization failed: %v", err)
 		}
@@ -67,6 +69,28 @@ to quickly create a Cobra application.`,
 			}()
 		}
 
+		// Initialize OpenTelemetry tracing
+		tp, err := initTracing(ctx)
+		if err != nil {
+			log.Printf("Tracing initialization failed: %v", err)
+		}
+
+		if tp != nil {
+			defer func() {
+				shutdownCtx, cancel := context.WithTimeout(
+					context.Background(),
+					5*time.Second,
+				)
+				defer cancel()
+
+				if err := tp.Shutdown(shutdownCtx); err != nil {
+					log.Printf("Tracing shutdown failed: %v", err)
+				}
+			}()
+		}
+
+		tracer := otel.Tracer("kbot")
+
 		// Telegram message handler
 		kbot.Handle(telebot.OnText, func(m telebot.Context) error {
 			payload := m.Message().Payload
@@ -77,14 +101,40 @@ to quickly create a Cobra application.`,
 
 			switch payload {
 			case "hello":
-				log.Print("Hello command received")
+				traceCtx, span := tracer.Start(
+					ctx,
+					"kbot.hello",
+					trace.WithNewRoot(),
+				)
+				defer span.End()
 
-				// Increment the OpenTelemetry counter
+				logWithTrace(traceCtx, "Hello command received")
+
+				// Increment the existing OpenTelemetry counter
 				if helloRequests != nil {
-					helloRequests.Add(ctx, 1)
+					helloRequests.Add(traceCtx, 1)
 				}
 
-				return m.Send(fmt.Sprintf("Hello I'm Kbot %s!", appVersion))
+				// Create a child span for the Telegram response
+				sendCtx, sendSpan := tracer.Start(
+					traceCtx,
+					"telegram.send",
+					trace.WithSpanKind(trace.SpanKindClient),
+				)
+				defer sendSpan.End()
+
+				logWithTrace(sendCtx, "Sending Telegram response")
+
+				err := m.Send(fmt.Sprintf("Hello I'm Kbot %s!", appVersion))
+				if err != nil {
+					sendSpan.SetStatus(codes.Error, "Telegram send failed")
+					span.SetStatus(codes.Error, "Telegram send failed")
+					logWithTrace(sendCtx, "Telegram response failed")
+					return err
+				}
+
+				logWithTrace(sendCtx, "Telegram response sent")
+				return nil
 			}
 
 			return nil
@@ -96,14 +146,4 @@ to quickly create a Cobra application.`,
 
 func init() {
 	rootCmd.AddCommand(kbotCmd)
-
-	// Here you will define your flags and configuration settings.
-
-	// Cobra supports Persistent Flags which will work for this command
-	// and all subcommands, e.g.:
-	// kbotCmd.PersistentFlags().String("foo", "", "A help for foo")
-
-	// Cobra supports local flags which will only run when this command
-	// is called directly, e.g.:
-	// kbotCmd.Flags().BoolP("toggle", "t", false, "Help message for toggle")
 }
